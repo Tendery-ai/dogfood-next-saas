@@ -195,9 +195,12 @@ const copyBillingDetailsToCustomer = async (
   //Todo: check this assertion
   const customer = payment_method.customer as string;
   const { name, phone, address } = payment_method.billing_details;
-  if (!name || !phone || !address) return;
-  //@ts-ignore
-  await stripe.customers.update(customer, { name, phone, address });
+  if (!name || !address) return;
+  await stripe.customers.update(customer, {
+    name,
+    address: address as Stripe.AddressParam,
+    ...(phone ? { phone } : {})
+  });
   const { error: updateError } = await supabaseAdmin
     .from('users')
     .update({
@@ -235,9 +238,7 @@ const manageSubscriptionStatusChange = async (
     metadata: subscription.metadata,
     status: subscription.status,
     price_id: subscription.items.data[0].price.id,
-    //TODO check quantity on subscription
-    // @ts-ignore
-    quantity: subscription.quantity,
+    quantity: subscription.items.data[0]?.quantity ?? null,
     cancel_at_period_end: subscription.cancel_at_period_end,
     cancel_at: subscription.cancel_at
       ? toDateTime(subscription.cancel_at).toISOString()
