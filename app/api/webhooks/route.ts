@@ -83,14 +83,13 @@ export async function POST(req: Request) {
       return new Response(
         'Webhook handler failed. View your Next.js function logs.',
         {
-          status: 400
+          // Retryable: Stripe re-delivers the event when our handler fails.
+          status: 500
         }
       );
     }
-  } else {
-    return new Response(`Unsupported event type: ${event.type}`, {
-      status: 400
-    });
   }
-  return new Response(JSON.stringify({ received: true }));
+  // Valid, signed events we do not track are acknowledged so Stripe stops
+  // retrying them.
+  return Response.json({ received: true }, { status: 200 });
 }
