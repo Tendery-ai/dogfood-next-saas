@@ -187,21 +187,35 @@ const createOrRetrieveCustomer = async ({
 
 /**
  * Copies the billing details from the payment method to the customer object.
+ * Whichever of name, phone and address are present are copied; a missing one
+ * must not stop the others from being saved.
  */
 const copyBillingDetailsToCustomer = async (
   uuid: string,
   payment_method: Stripe.PaymentMethod
 ) => {
   //Todo: check this assertion
-  const customer = payment_method.customer as string;
+  const customer = payment_method.customer as string | null;
   const { name, phone, address } = payment_method.billing_details;
-  if (!name || !phone || !address) return;
-  //@ts-ignore
-  await stripe.customers.update(customer, { name, phone, address });
+  // Stripe can send an address object whose fields are all empty/null.
+  const hasAddress = !!address && Object.values(address).some(Boolean);
+
+  const customerUpdate: Stripe.CustomerUpdateParams = {};
+  if (name) customerUpdate.name = name;
+  if (phone) customerUpdate.phone = phone;
+  if (hasAddress) {
+    // Stripe rejects null address fields, so only send the ones that are set.
+    customerUpdate.address = Object.fromEntries(
+      Object.entries(address).filter(([, value]) => !!value)
+    ) as Stripe.AddressParam;
+  }
+  if (customer && Object.keys(customerUpdate).length > 0)
+    await stripe.customers.update(customer, customerUpdate);
+
   const { error: updateError } = await supabaseAdmin
     .from('users')
     .update({
-      billing_address: { ...address },
+      ...(hasAddress ? { billing_address: { ...address } } : {}),
       payment_method: { ...payment_method[payment_method.type] }
     })
     .eq('id', uuid);
@@ -235,9 +249,12 @@ const manageSubscriptionStatusChange = async (
     metadata: subscription.metadata,
     status: subscription.status,
     price_id: subscription.items.data[0].price.id,
-    //TODO check quantity on subscription
-    // @ts-ignore
-    quantity: subscription.quantity,
+    // Seat count lives on the line item; the subscription-level field is legacy.
+    quantity:
+      subscription.items.data[0].quantity ??
+      // @ts-ignore legacy field, not in the current Stripe types
+      subscription.quantity ??
+      null,
     cancel_at_period_end: subscription.cancel_at_period_end,
     cancel_at: subscription.cancel_at
       ? toDateTime(subscription.cancel_at).toISOString()
