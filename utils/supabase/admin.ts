@@ -186,7 +186,32 @@ const createOrRetrieveCustomer = async ({
 };
 
 /**
+ * Keeps only the address lines the customer actually filled in.
+ * Returns undefined when nothing was entered.
+ */
+const toAddressParam = (
+  address: Stripe.Address | null
+): Stripe.AddressParam | undefined => {
+  if (!address) return undefined;
+  const filled: Stripe.AddressParam = {};
+  for (const key of [
+    'city',
+    'country',
+    'line1',
+    'line2',
+    'postal_code',
+    'state'
+  ] as const) {
+    const value = address[key];
+    if (value) filled[key] = value;
+  }
+  return Object.keys(filled).length > 0 ? filled : undefined;
+};
+
+/**
  * Copies the billing details from the payment method to the customer object.
+ * Each field is copied when present: phone is optional at checkout, so a
+ * missing phone must not drop the name and address.
  */
 const copyBillingDetailsToCustomer = async (
   uuid: string,
@@ -195,13 +220,19 @@ const copyBillingDetailsToCustomer = async (
   //Todo: check this assertion
   const customer = payment_method.customer as string;
   const { name, phone, address } = payment_method.billing_details;
-  if (!name || !phone || !address) return;
-  //@ts-ignore
-  await stripe.customers.update(customer, { name, phone, address });
+  const billingAddress = toAddressParam(address);
+
+  const customerUpdate: Stripe.CustomerUpdateParams = {};
+  if (name) customerUpdate.name = name;
+  if (phone) customerUpdate.phone = phone;
+  if (billingAddress) customerUpdate.address = billingAddress;
+  if (Object.keys(customerUpdate).length === 0) return;
+
+  await stripe.customers.update(customer, customerUpdate);
   const { error: updateError } = await supabaseAdmin
     .from('users')
     .update({
-      billing_address: { ...address },
+      ...(billingAddress ? { billing_address: { ...address } } : {}),
       payment_method: { ...payment_method[payment_method.type] }
     })
     .eq('id', uuid);
@@ -235,9 +266,9 @@ const manageSubscriptionStatusChange = async (
     metadata: subscription.metadata,
     status: subscription.status,
     price_id: subscription.items.data[0].price.id,
-    //TODO check quantity on subscription
-    // @ts-ignore
-    quantity: subscription.quantity,
+    // Seat count lives on the subscription item; Stripe no longer sets a
+    // top-level quantity on the subscription.
+    quantity: subscription.items.data[0]?.quantity ?? null,
     cancel_at_period_end: subscription.cancel_at_period_end,
     cancel_at: subscription.cancel_at
       ? toDateTime(subscription.cancel_at).toISOString()
