@@ -41,3 +41,6 @@ yarn-error.log*
 # certificates
 certificates
 .env*.local
+
+# TypeScript incremental build info
+*.tsbuildinfo
